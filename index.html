@@ -165,7 +165,7 @@ details .inner{display:flex;flex-direction:column;gap:12px;margin-top:12px}
 <details class="card" id="adv">
   <summary>Setup and troubleshooting</summary>
   <div class="inner">
-    <p class="dim" style="margin:0">Only one app can hold the lights at a time. Fully close Surp Life before you connect here.</p>
+    <p class="dim" style="margin:0">Build 2. Only one app can hold the lights at a time. In the device list, the lights usually show a name starting with IOTBT.</p>
     <div class="row"><label class="dim" for="dialect">Command style</label>
       <select class="field" id="dialect">
         <option value="auto">Automatic</option>
@@ -173,7 +173,7 @@ details .inner{display:flex;flex-direction:column;gap:12px;margin-top:12px}
         <option value="a1">Lamp or bulb</option>
         <option value="rgb">Older RGB</option>
       </select></div>
-    <label class="check"><input type="checkbox" id="showAll"> <span>List every nearby Bluetooth device when connecting</span></label>
+    <label class="check"><input type="checkbox" id="showAll"> <span>Only list devices named like these lights (IOTBT, LEDnet, Zengge)</span></label>
     <div class="dim" id="devInfo">No device details yet.</div>
     <div class="row"><button class="btn small" id="askStatus">Ask lights for status</button><button class="btn small" id="copyLog">Copy log</button></div>
     <pre id="log" aria-label="Bluetooth log"></pre>
@@ -279,7 +279,7 @@ const starter = () => ({
     { id: 'p1', name: 'Red and pine', mode: 0, speed: 60, colors: [{ h: 0, s: 100 }, { h: 130, s: 100 }] },
     { id: 'p2', name: 'Warm twinkle', mode: 15, speed: 50, colors: [{ h: 17, s: 100 }, { h: 26, s: 100 }, { h: 0, s: 0 }] }
   ],
-  settings: { dialect: 'auto', showAll: false },
+  settings: { dialect: 'auto', filterNames: false },
   last: { h: 17, s: 100, bri: 100 }
 });
 function clean(d) {
@@ -325,7 +325,9 @@ function toast(msg, undo) {
 $('toastAct').onclick = () => { if (toastUndo) toastUndo(); $('toast').hidden = true; };
 
 /* ---------- Bluetooth ---------- */
-const SVC = 0xffff, WRITE = 0xff01, NOTIFY = 0xff02;
+const U = x => '0000' + x + '-0000-1000-8000-00805f9b34fb';
+const SVC = U('ffff'), WRITE = U('ff01'), NOTIFY = U('ff02');
+const errText = e => { if (e == null) return 'no details given'; if (typeof e === 'string') return e; const t = [e.name, e.message].filter(Boolean).join(': '); if (t) return t; try { return JSON.stringify(e); } catch (x) { return String(e); } };
 const hasBt = !!(navigator.bluetooth && navigator.bluetooth.requestDevice);
 let device = null, writeChar = null, chain = Promise.resolve();
 const connected = () => !!(device && device.gatt && device.gatt.connected && writeChar);
@@ -349,8 +351,8 @@ function send(inner, label) {
       log('> ' + label + '  ' + Proto.hex(bytes));
       return true;
     } catch (e) {
-      log('! write failed: ' + e.message);
-      toast('The lights did not take that. Try Reconnect.');
+      log('! write failed: ' + errText(e));
+      toast('Send failed: ' + errText(e));
       return false;
     }
   });
@@ -390,36 +392,59 @@ function onNotify(ev) {
 }
 async function openGatt() {
   setPill('Connecting', 'busy');
-  const server = await device.gatt.connect();
-  const svc = await server.getPrimaryService(SVC);
-  writeChar = await svc.getCharacteristic(WRITE);
-  Proto.resetSeq();
+  let step = 'connecting to the lights';
   try {
-    const n = await svc.getCharacteristic(NOTIFY);
-    n.addEventListener('characteristicvaluechanged', onNotify);
-    await n.startNotifications();
-  } catch (e) { log('status updates unavailable: ' + e.message); }
-  setPill(device.name || 'Connected', 'on');
-  log('connected to ' + (device.name || 'device'));
-  send(Proto.query(), 'status?');
+    const server = await device.gatt.connect();
+    log('link open, looking for the light service');
+    step = 'finding the light service';
+    let svc;
+    try { svc = await server.getPrimaryService(SVC); }
+    catch (e) {
+      log('! standard service not found: ' + errText(e));
+      try {
+        const all = await server.getPrimaryServices();
+        log('services on this device: ' + all.map(x => x.uuid).join(', '));
+        for (const sv of all) {
+          try { const cs = await sv.getCharacteristics(); log('  ' + sv.uuid + ' has ' + cs.map(c => c.uuid.slice(4, 8) + (c.properties.write || c.properties.writeWithoutResponse ? ' (write)' : '') + (c.properties.notify ? ' (notify)' : '')).join(', ')); } catch (x) {}
+        }
+      } catch (x) { log('! could not list services: ' + errText(x)); }
+      throw e;
+    }
+    step = 'opening the command channel';
+    writeChar = await svc.getCharacteristic(WRITE);
+    Proto.resetSeq();
+    try {
+      const n = await svc.getCharacteristic(NOTIFY);
+      n.addEventListener('characteristicvaluechanged', onNotify);
+      await n.startNotifications();
+    } catch (e) { log('status updates unavailable: ' + errText(e)); }
+    setPill(device.name || 'Connected', 'on');
+    log('connected to ' + (device.name || 'device'));
+    send(Proto.query(), 'status?');
+  } catch (e) { if (e && e.step) throw e; throw { step, message: errText(e) }; }
 }
 async function connect() {
   if (connected()) { device.gatt.disconnect(); return; }
+  let step = 'opening the device list';
   try {
     if (!device) {
-      const opts = data.settings.showAll
-        ? { acceptAllDevices: true, optionalServices: [SVC] }
-        : { filters: [{ services: [SVC] }, { namePrefix: 'IOTBT' }, { namePrefix: 'LEDnet' }, { namePrefix: 'Zengge' }], optionalServices: [SVC] };
+      const opts = data.settings.filterNames
+        ? { filters: [{ namePrefix: 'IOTBT' }, { namePrefix: 'LEDnet' }, { namePrefix: 'Zengge' }, { namePrefix: 'HB_' }], optionalServices: [SVC] }
+        : { acceptAllDevices: true, optionalServices: [SVC] };
+      log('opening device list (' + (data.settings.filterNames ? 'light names only' : 'all devices') + ')');
       device = await navigator.bluetooth.requestDevice(opts);
+      log('picked ' + (device.name || 'unnamed device'));
       device.addEventListener('gattserverdisconnected', () => { writeChar = null; setPill('Disconnected'); log('disconnected'); });
     }
+    step = 'connecting';
     await openGatt();
   } catch (e) {
     writeChar = null;
-    log('! connect failed: ' + e.name + ': ' + e.message);
-    if (e.name === 'NotFoundError') { setPill(device ? 'Disconnected' : 'Not connected'); return; }
+    const where = (e && e.step) || step, why = errText(e);
+    log('! failed while ' + where + ': ' + why);
+    if (step === 'opening the device list') { device = null; setPill('Not connected'); if (!/cancel/i.test(why)) toast('Device list problem: ' + why); return; }
     setPill('Could not connect');
-    toast('Could not connect. Close the Surp Life app fully, then try again.');
+    toast('Failed while ' + where + '. ' + why);
   }
 }
 
@@ -552,8 +577,8 @@ $('palettes').onclick = palTap; $('palettes').onkeydown = key(palTap);
 
 $('dialect').value = data.settings.dialect;
 $('dialect').onchange = e => { data.settings.dialect = e.target.value; save(); };
-$('showAll').checked = !!data.settings.showAll;
-$('showAll').onchange = e => { data.settings.showAll = e.target.checked; device = null; save(); setPill('Not connected'); };
+$('showAll').checked = !!data.settings.filterNames;
+$('showAll').onchange = e => { data.settings.filterNames = e.target.checked; device = null; save(); setPill('Not connected'); };
 $('askStatus').onclick = () => send(Proto.query(), 'status?');
 const copy = async (text, what) => { try { await navigator.clipboard.writeText(text); toast(what + ' copied.'); } catch (e) { toast('Copy was blocked. Select the text and copy it by hand.'); } };
 $('copyLog').onclick = () => copy(logLines.join('\n'), 'Log');
