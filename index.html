@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Strand lights</title>
+<meta name="theme-color" content="#14111a">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* Plan: one dark room. The only strong color on screen is whatever the lights are showing.
+   Single column, thumb-sized controls, sections stacked in the order you use them. */
+:root{
+  color-scheme:dark;
+  --ink:#14111a; --panel:#1e1a27; --raise:#2a2536; --line:#3a3448;
+  --text:#f1ecf7; --dim:#a79fb8; --warn:#ffb65c; --bad:#ff7a7a; --ok:#7fe0a8;
+  --live:#ffb347;
+  --display:"Familjen Grotesk",ui-rounded,system-ui,sans-serif;
+  --body:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--ink);color:var(--text);font:16px/1.4 var(--body);-webkit-text-size-adjust:100%}
+body{padding:calc(12px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(40px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left))}
+main{max-width:520px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+h1,h2{font-family:var(--display);margin:0;text-wrap:balance}
+h1{font-size:26px;letter-spacing:-.01em}
+h2{font-size:18px}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:14px;display:flex;flex-direction:column;gap:12px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.spread{justify-content:space-between}
+.dim{color:var(--dim);font-size:14px}
+.btn{min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--line);background:var(--raise);font-weight:600}
+.btn.primary{background:var(--text);color:var(--ink);border-color:var(--text)}
+.btn.ghost{background:transparent}
+.btn.small{min-height:36px;padding:0 12px;font-size:14px;font-weight:500}
+.btn:disabled{opacity:.45}
+.field{min-height:44px;padding:0 12px;border-radius:12px;border:1px solid var(--line);background:var(--ink);min-width:0;flex:1}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+
+<style>
+.top{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.pill{display:inline-flex;align-items:center;gap:8px;font-size:14px;color:var(--dim)}
+.pill i{width:9px;height:9px;border-radius:50%;background:var(--line)}
+.pill.on i{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.pill.busy i{background:var(--warn)}
+.banner{border:1px solid var(--warn);color:var(--warn);border-radius:14px;padding:10px 12px;font-size:14px}
+.strand{display:flex;justify-content:space-between;align-items:center;padding:18px 6px;border-radius:14px;background:var(--ink);position:relative}
+.strand::before{content:"";position:absolute;left:8px;right:8px;top:50%;height:1px;background:var(--line)}
+.strand b{position:relative;width:12px;height:12px;border-radius:50%;background:var(--c,#555);box-shadow:0 0 14px 3px var(--c,transparent);transition:background .2s,box-shadow .2s,opacity .2s}
+.strand.off b{opacity:.18;box-shadow:none}
+#power{width:52px;height:52px;border-radius:50%;padding:0;font-size:13px}
+#power[aria-pressed="true"]{background:var(--live);color:#14111a;border-color:var(--live)}
+</style>
+<header class="top">
+  <div>
+    <h1>Strand</h1>
+    <span class="pill" id="pill"><i></i><span id="pillText">Not connected</span></span>
+  </div>
+  <div class="row">
+    <button class="btn primary" id="connect">Connect</button>
+    <button class="btn" id="power" aria-pressed="true" aria-label="Power">On</button>
+  </div>
+</header>
+<div class="banner" id="noBt" hidden>This browser can't use Bluetooth, so nothing here reaches the lights. On iPhone, open this page in the Bluefy browser. You can still set up colors and palettes here.</div>
+<div class="strand" id="strand" aria-hidden="true"></div>
+
+<style>
+.slider{display:grid;grid-template-columns:86px 1fr 44px;gap:10px;align-items:center}
+.slider label{font-size:14px;color:var(--dim)}
+.slider output{font-variant-numeric:tabular-nums;text-align:right;font-size:14px}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:32px;background:transparent;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:14px;border-radius:7px;background:var(--track,var(--raise));border:1px solid var(--line)}
+input[type=range]::-moz-range-track{height:14px;border-radius:7px;background:var(--track,var(--raise));border:1px solid var(--line)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;border-radius:50%;background:#fff;border:3px solid var(--ink);margin-top:-8px;box-shadow:0 1px 6px #0008}
+input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;background:#fff;border:3px solid var(--ink)}
+#hue{--track:linear-gradient(90deg,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)}
+.swatch{width:52px;height:52px;border-radius:14px;border:1px solid var(--line);background:var(--live);flex:none}
+#hex{flex:1 1 110px;font-variant-numeric:tabular-nums;text-transform:uppercase}
+#colorName{flex:1 1 150px}
+.pal:has(.x) .dots{margin-right:22px}
+</style>
+<section class="card" aria-labelledby="hColor">
+  <div class="row spread"><h2 id="hColor">Color</h2>
+    <div class="row">
+      <button class="btn small" id="qWarm">Warm white</button>
+      <button class="btn small" id="qWhite">White</button>
+    </div>
+  </div>
+  <div class="slider"><label for="hue">Hue</label><input type="range" id="hue" min="0" max="359" value="30"><output id="hueO">30</output></div>
+  <div class="slider"><label for="sat">Saturation</label><input type="range" id="sat" min="0" max="100" value="100"><output id="satO">100</output></div>
+  <div class="slider"><label for="bri">Brightness</label><input type="range" id="bri" min="1" max="100" value="100"><output id="briO">100</output></div>
+  <div class="row">
+    <div class="swatch" id="swatch"></div>
+    <input class="field" id="hex" inputmode="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="7" aria-label="Hex color" placeholder="#FFAA33">
+    <input class="field" id="colorName" autocomplete="off" maxlength="24" aria-label="Name for this color" placeholder="Name it">
+    <button class="btn primary" id="saveColor">Save</button>
+  </div>
+</section>
+
+<style>
+.chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:10px}
+.chip{position:relative;display:flex;flex-direction:column;gap:6px;align-items:stretch;padding:8px;border-radius:14px;border:1px solid var(--line);background:var(--raise);text-align:left;min-height:84px}
+.chip .dot{height:36px;border-radius:9px;background:var(--c);box-shadow:0 0 12px -2px var(--c)}
+.chip span{font-size:13px;overflow-wrap:anywhere;line-height:1.2;padding-right:30px}
+.x{position:absolute;top:-8px;right:-8px;width:30px;height:30px;border-radius:50%;border:1px solid var(--bad);background:var(--ink);color:var(--bad);font-size:16px;line-height:1;padding:0}
+.empty{color:var(--dim);font-size:14px;padding:6px 0}
+</style>
+<section class="card" aria-labelledby="hSaved">
+  <div class="row spread"><h2 id="hSaved">Saved colors</h2><button class="btn small ghost" id="editColors" aria-pressed="false">Edit</button></div>
+  <div class="chips" id="colors"></div>
+  <p class="dim" style="margin:0">Tap a color to show it. With the palette builder open below, use the + on a color to add it.</p>
+</section>
+
+<style>
+.tray{display:flex;gap:8px;flex-wrap:wrap;align-items:center;min-height:48px;padding:8px;border-radius:14px;background:var(--ink);border:1px dashed var(--line)}
+.slot{width:40px;height:40px;border-radius:50%;border:2px solid var(--ink);outline:1px solid var(--line);background:var(--c);padding:0}
+.plus{position:absolute;bottom:6px;right:6px;width:28px;height:28px;border-radius:50%;border:1px solid var(--line);background:var(--ink);padding:0;font-size:18px;line-height:1}
+.pal{display:grid;grid-template-columns:1fr auto;gap:6px 10px;align-items:center;padding:10px 12px;border-radius:14px;border:1px solid var(--line);background:var(--raise);text-align:left;width:100%;position:relative}
+.pal .dots{display:flex;gap:5px;flex-wrap:wrap}
+.pal .dots i{width:20px;height:20px;border-radius:50%;background:var(--c);box-shadow:0 0 8px -1px var(--c)}
+.pal .name{font-weight:600;overflow-wrap:anywhere}
+.pal .meta{font-size:13px;color:var(--dim);grid-column:1/-1}
+.list{display:flex;flex-direction:column;gap:10px}
+select.field{flex:1 1 160px;appearance:none;-webkit-appearance:none;padding-right:12px}
+</style>
+<section class="card" aria-labelledby="hPal">
+  <h2 id="hPal">Palettes</h2>
+  <div class="list" id="palettes"></div>
+  <div class="row spread">
+    <span class="dim">Build a set of up to 7 colors</span>
+    <button class="btn small" id="addCurrent">Add current color</button>
+  </div>
+  <div class="tray" id="tray"></div>
+  <div class="row">
+    <select class="field" id="pattern" aria-label="Pattern"></select>
+  </div>
+  <div class="slider" id="speedRow"><label for="speed">Speed</label><input type="range" id="speed" min="1" max="100" value="60"><output id="speedO">60</output></div>
+  <div class="row">
+    <button class="btn" id="tryPal">Try it</button>
+    <input class="field" id="palName" autocomplete="off" maxlength="28" aria-label="Name for this palette" placeholder="Name it">
+    <button class="btn primary" id="savePal">Save</button>
+  </div>
+  <div class="row spread"><span class="dim">Tap a saved palette to show it.</span><button class="btn small ghost" id="editPals" aria-pressed="false">Edit</button></div>
+</section>
+
+<style>
+details.card{display:block}
+details summary{font-family:var(--display);font-size:18px;font-weight:700;cursor:pointer;min-height:32px}
+details .inner{display:flex;flex-direction:column;gap:12px;margin-top:12px}
+#log,#backup{width:100%;min-height:120px;border-radius:12px;border:1px solid var(--line);background:var(--ink);padding:10px;font:12px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+#log{max-height:240px;overflow:auto;margin:0}
+.check{display:flex;gap:10px;align-items:center;min-height:44px}
+.check input{width:22px;height:22px}
+#toast{position:fixed;left:16px;right:16px;bottom:calc(18px + env(safe-area-inset-bottom));margin:0 auto;max-width:488px;background:var(--text);color:var(--ink);border-radius:14px;padding:12px 14px;display:flex;gap:12px;align-items:center;justify-content:space-between;box-shadow:0 8px 30px #000a;font-size:15px}
+#toast button{border:0;background:transparent;color:var(--ink);font-weight:700;text-decoration:underline;min-height:32px}
+</style>
+<details class="card" id="adv">
+  <summary>Setup and troubleshooting</summary>
+  <div class="inner">
+    <p class="dim" style="margin:0">Only one app can hold the lights at a time. Fully close Surp Life before you connect here.</p>
+    <div class="row"><label class="dim" for="dialect">Command style</label>
+      <select class="field" id="dialect">
+        <option value="auto">Automatic</option>
+        <option value="c1">String lights</option>
+        <option value="a1">Lamp or bulb</option>
+        <option value="rgb">Older RGB</option>
+      </select></div>
+    <label class="check"><input type="checkbox" id="showAll"> <span>List every nearby Bluetooth device when connecting</span></label>
+    <div class="dim" id="devInfo">No device details yet.</div>
+    <div class="row"><button class="btn small" id="askStatus">Ask lights for status</button><button class="btn small" id="copyLog">Copy log</button></div>
+    <pre id="log" aria-label="Bluetooth log"></pre>
+    <h2>Backup</h2>
+    <p class="dim" style="margin:0">Saved colors and palettes live in this browser only. Copy this text somewhere safe, and paste it back to restore.</p>
+    <textarea id="backup" spellcheck="false" aria-label="Backup text"></textarea>
+    <div class="row"><button class="btn small" id="mkBackup">Show my backup</button><button class="btn small" id="copyBackup">Copy</button><button class="btn small" id="restore">Restore from this text</button></div>
+  </div>
+</details>
+<div id="toast" role="status" hidden><span id="toastText"></span><button id="toastAct" hidden>Undo</button></div>
+</main>
+
+<script id="proto">
+/* Bluetooth command builder for Zengge "Surp Life" lights.
+   Wire format learned from two open-source projects:
+   github.com/stncttr908/ha-zengge-ble and github.com/rabidpaperclip/magichome2-ble */
+const Proto = (() => {
+  const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, Math.round(n)));
+  let seq = 0;
+  const resetSeq = () => { seq = 0; };
+
+  // [ctrl=0][seq][80 00][len hi][len lo][len+1][0A][inner...]
+  function frame(inner) {
+    seq = seq >= 255 ? 1 : seq + 1;
+    const n = inner.length;
+    return Uint8Array.from([0x00, seq, 0x80, 0x00, (n >> 8) & 255, n & 255, (n + 1) & 255, 0x0a, ...inner]);
+  }
+  // 5-byte color: hue 0..359 packed in 9 bits, saturation 0..100, value 0..100
+  function tuple(h, s, v) {
+    h = ((clamp(h, -3600, 3600) % 360) + 360) % 360;
+    s = clamp(s, 0, 100); v = clamp(v, 0, 100);
+    return [h >> 1, ((h & 1) << 7) | s, v, 0, 0];
+  }
+  function hsvToRgb(h, s, v) {
+    s /= 100; v /= 100;
+    const f = n => { const k = (n + h / 60) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
+    return [f(5), f(3), f(1)].map(x => Math.round(x * 255));
+  }
+  function rgbToHsv(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    let h = 0;
+    if (d) { h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h = Math.round(h * 60); if (h < 0) h += 360; }
+    return [h % 360, mx ? Math.round(d / mx * 100) : 0, Math.round(mx * 100)];
+  }
+  function solid(dialect, h, s, v) {
+    v = clamp(v, 1, 100);
+    if (dialect === 'rgb') {
+      const [r, g, b] = hsvToRgb(h, s, v);
+      const c = [0x31, r, g, b, 0, 0, 0x0f];
+      c.push(c.reduce((a, x) => a + x, 0) & 255);
+      return c;
+    }
+    if (dialect === 'a1') return [0xe0, 0x01, 0x00, 0xa1, clamp(Math.floor(h / 2), 0, 180), clamp(s, 0, 100), v, 0, 0, 0, 0, 0x14, 0, 0];
+    return [0xe0, 0x01, 0x00, 0xc1, ...tuple(h, s, v).slice(0, 3), 0, 0, 0, 0, 0x14, 0, 0];
+  }
+  function power(dialect, on) {
+    if (dialect === 'c1') return [0xe0, 0x01, 0x00, on ? 0x23 : 0x24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    return [0x71, on ? 0x23 : 0x24];
+  }
+  // Fixed multi-color pattern along the string
+  function palette(colors, bri) {
+    const cs = colors.slice(0, 7);
+    return [0xec, 0x07, 0x00, clamp(bri, 1, 100), cs.length, ...cs.flatMap(c => tuple(c.h, c.s, 100))];
+  }
+  // Animated pattern using the same colors
+  function effect(mode, colors, bri, speed) {
+    const cs = colors.slice(0, 7);
+    return [0xe1, 0x21, 0x00, clamp(bri, 1, 100), mode & 255, 0x00, 0x01, 0x64, clamp(speed, 1, 100), 0x00,
+      0, 0, 0, 0, 0, cs.length, ...cs.flatMap(c => tuple(c.h, c.s, 100))];
+  }
+  const query = () => [0xea, 0x81, 0x8a, 0x8b, 0x59];
+
+  function parseStatus(hex) {
+    const b = (hex.match(/../g) || []).map(x => parseInt(x, 16));
+    if (b.length < 14 || b[0] !== 0xea || b[1] !== 0x81) return null;
+    return { productId: (b[3] << 8) | b[4], ledVersion: b[5], on: b[6] === 0x23, mode: b[7], sub: b[8], points: b[18] || 0, raw: hex };
+  }
+  const hex = bytes => Array.from(bytes, x => x.toString(16).padStart(2, '0')).join(' ');
+  return { frame, tuple, solid, power, palette, effect, query, parseStatus, hsvToRgb, rgbToHsv, hex, resetSeq };
+})();
+if (typeof module !== 'undefined') module.exports = Proto;
+</script>
+
+<script>
+(() => {
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const css = (h, s) => { const [r, g, b] = Proto.hsvToRgb(h, s, 100); return `rgb(${r},${g},${b})`; };
+
+const PATTERNS = { 1: 'Rainbow cycle', 2: 'Slow fade', 4: 'Flash', 7: 'Water flow', 10: 'Alternating blink', 11: 'Pulse', 13: 'Mixed', 14: 'Wave chase', 15: 'Twinkle', 17: 'Alternating strobe', 19: 'Two-color fade', 20: 'Cycle through colors', 22: 'Smooth rainbow', 25: 'Chasing segments', 26: 'Two-color pulse', 28: 'Two-color swap', 29: 'Gradient shift', 32: 'Smooth transition', 33: 'Flowing segments', 34: 'Uneven breathing', 37: 'Rainbow chase' };
+const patName = m => m === 0 ? 'Still' : (PATTERNS[m] || 'Pattern ' + m);
+
+/* ---------- saved data ---------- */
+const KEY = 'strand.v1';
+const starter = () => ({
+  colors: [
+    { id: 's1', name: 'Warm white', h: 17, s: 100 }, { id: 's2', name: 'Candle', h: 26, s: 100 },
+    { id: 's3', name: 'Deep red', h: 0, s: 100 }, { id: 's4', name: 'Pine', h: 130, s: 100 }, { id: 's5', name: 'Ice blue', h: 200, s: 45 }
+  ],
+  palettes: [
+    { id: 'p1', name: 'Red and pine', mode: 0, speed: 60, colors: [{ h: 0, s: 100 }, { h: 130, s: 100 }] },
+    { id: 'p2', name: 'Warm twinkle', mode: 15, speed: 50, colors: [{ h: 17, s: 100 }, { h: 26, s: 100 }, { h: 0, s: 0 }] }
+  ],
+  settings: { dialect: 'auto', showAll: false },
+  last: { h: 17, s: 100, bri: 100 }
+});
+function clean(d) {
+  const base = starter();
+  if (!d || typeof d !== 'object') return base;
+  const col = c => ({ h: Math.round(+c.h) || 0, s: Math.round(+c.s) || 0 });
+  return {
+    colors: Array.isArray(d.colors) ? d.colors.map(c => ({ id: c.id || uid(), name: String(c.name || 'Color').slice(0, 24), ...col(c) })) : base.colors,
+    palettes: Array.isArray(d.palettes) ? d.palettes.filter(p => Array.isArray(p.colors) && p.colors.length).map(p => ({ id: p.id || uid(), name: String(p.name || 'Palette').slice(0, 28), mode: +p.mode || 0, speed: +p.speed || 60, colors: p.colors.slice(0, 7).map(col) })) : base.palettes,
+    settings: { ...base.settings, ...(d.settings || {}) },
+    last: { ...base.last, ...(d.last || {}) }
+  };
+}
+let data;
+try { data = clean(JSON.parse(localStorage.getItem(KEY))); } catch (e) { data = starter(); }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { toast('Could not save in this browser. Use Backup below.'); } };
+
+/* ---------- live state ---------- */
+const cur = { h: data.last.h, s: data.last.s, bri: data.last.bri, on: true };
+let showing = { kind: 'solid' };            // or {kind:'palette', colors, mode, speed}
+let tray = [];
+let editColors = false, editPals = false;
+let productId = null;
+
+/* ---------- log and toast ---------- */
+const logLines = [];
+function log(line) {
+  const t = new Date().toTimeString().slice(0, 8);
+  logLines.push(t + '  ' + line);
+  if (logLines.length > 200) logLines.shift();
+  $('log').textContent = logLines.join('\n');
+  $('log').scrollTop = 1e6;
+}
+let toastTimer, toastUndo;
+function toast(msg, undo) {
+  $('toastText').textContent = msg;
+  toastUndo = undo || null;
+  $('toastAct').hidden = !undo;
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, undo ? 6000 : 3200);
+}
+$('toastAct').onclick = () => { if (toastUndo) toastUndo(); $('toast').hidden = true; };
+
+/* ---------- Bluetooth ---------- */
+const SVC = 0xffff, WRITE = 0xff01, NOTIFY = 0xff02;
+const hasBt = !!(navigator.bluetooth && navigator.bluetooth.requestDevice);
+let device = null, writeChar = null, chain = Promise.resolve();
+const connected = () => !!(device && device.gatt && device.gatt.connected && writeChar);
+const dialect = () => {
+  const d = data.settings.dialect;
+  if (d !== 'auto') return d;
+  return productId === 0x000e ? 'a1' : 'c1';
+};
+function setPill(text, cls) {
+  $('pillText').textContent = text;
+  $('pill').className = 'pill' + (cls ? ' ' + cls : '');
+  $('connect').textContent = connected() ? 'Disconnect' : (device ? 'Reconnect' : 'Connect');
+}
+function send(inner, label) {
+  if (!connected()) { log('not sent (no connection): ' + label); return Promise.resolve(false); }
+  const bytes = Proto.frame(inner);
+  chain = chain.then(async () => {
+    try {
+      if (writeChar.writeValueWithoutResponse) await writeChar.writeValueWithoutResponse(bytes);
+      else await writeChar.writeValue(bytes);
+      log('> ' + label + '  ' + Proto.hex(bytes));
+      return true;
+    } catch (e) {
+      log('! write failed: ' + e.message);
+      toast('The lights did not take that. Try Reconnect.');
+      return false;
+    }
+  });
+  return chain;
+}
+// Sliders fire constantly; only the newest value in each 90 ms window is sent.
+let pending = null, timer = null;
+function sendSoon(fn) {
+  pending = fn;
+  if (timer) return;
+  timer = setTimeout(() => { timer = null; const f = pending; pending = null; if (f) f(); }, 90);
+}
+let rx = '';
+function onNotify(ev) {
+  const b = new Uint8Array(ev.target.value.buffer, ev.target.value.byteOffset, ev.target.value.byteLength);
+  log('< ' + Proto.hex(b));
+  let body;
+  if (b[0] & 0x40) {                         // split message: 8-byte header first, 5-byte after
+    const first = b[2] === 0 && b[3] === 0;
+    if (first) rx = '';
+    body = b.slice(first ? 8 : 5);
+  } else { rx = ''; body = b.slice(8); }
+  rx += new TextDecoder().decode(body);
+  const m = rx.match(/\{.*\}/s);
+  if (!m) return;
+  try {
+    const st = Proto.parseStatus(String(JSON.parse(m[0]).payload || ''));
+    rx = '';
+    if (!st) return;
+    productId = st.productId;
+    cur.on = st.on;
+    $('devInfo').textContent = 'Model code 0x' + st.productId.toString(16).padStart(4, '0').toUpperCase() +
+      ', LED version ' + st.ledVersion + (st.points ? ', ' + st.points + ' control points' : '') +
+      '. Using the ' + ({ c1: 'string lights', a1: 'lamp or bulb', rgb: 'older RGB' })[dialect()] + ' command style.';
+    renderPower(); renderStrand();
+  } catch (e) { /* wait for the rest of a split message */ }
+}
+async function openGatt() {
+  setPill('Connecting', 'busy');
+  const server = await device.gatt.connect();
+  const svc = await server.getPrimaryService(SVC);
+  writeChar = await svc.getCharacteristic(WRITE);
+  Proto.resetSeq();
+  try {
+    const n = await svc.getCharacteristic(NOTIFY);
+    n.addEventListener('characteristicvaluechanged', onNotify);
+    await n.startNotifications();
+  } catch (e) { log('status updates unavailable: ' + e.message); }
+  setPill(device.name || 'Connected', 'on');
+  log('connected to ' + (device.name || 'device'));
+  send(Proto.query(), 'status?');
+}
+async function connect() {
+  if (connected()) { device.gatt.disconnect(); return; }
+  try {
+    if (!device) {
+      const opts = data.settings.showAll
+        ? { acceptAllDevices: true, optionalServices: [SVC] }
+        : { filters: [{ services: [SVC] }, { namePrefix: 'IOTBT' }, { namePrefix: 'LEDnet' }, { namePrefix: 'Zengge' }], optionalServices: [SVC] };
+      device = await navigator.bluetooth.requestDevice(opts);
+      device.addEventListener('gattserverdisconnected', () => { writeChar = null; setPill('Disconnected'); log('disconnected'); });
+    }
+    await openGatt();
+  } catch (e) {
+    writeChar = null;
+    log('! connect failed: ' + e.name + ': ' + e.message);
+    if (e.name === 'NotFoundError') { setPill(device ? 'Disconnected' : 'Not connected'); return; }
+    setPill('Could not connect');
+    toast('Could not connect. Close the Surp Life app fully, then try again.');
+  }
+}
+
+/* ---------- actions ---------- */
+function applySolid() {
+  showing = { kind: 'solid' };
+  cur.on = true;
+  data.last = { h: cur.h, s: cur.s, bri: cur.bri }; save();
+  renderAll();
+  sendSoon(() => send(Proto.solid(dialect(), cur.h, cur.s, cur.bri), 'color'));
+}
+function applyPalette(p) {
+  if (!p.colors.length) { toast('Add at least one color first.'); return; }
+  if (dialect() !== 'c1') { toast('Palettes need the String lights command style. Check Setup below.'); return; }
+  showing = { kind: 'palette', colors: p.colors, mode: p.mode, speed: p.speed };
+  cur.on = true;
+  renderPower(); renderStrand();
+  sendSoon(() => send(p.mode ? Proto.effect(p.mode, p.colors, cur.bri, p.speed) : Proto.palette(p.colors, cur.bri), patName(p.mode).toLowerCase()));
+}
+function resend() { showing.kind === 'solid' ? applySolid() : applyPalette(showing); }
+
+/* ---------- rendering ---------- */
+function renderStrand() {
+  const cols = showing.kind === 'solid' ? [{ h: cur.h, s: cur.s }] : showing.colors;
+  const live = css(cols[0].h, cols[0].s);
+  document.documentElement.style.setProperty('--live', live);
+  $('strand').className = 'strand' + (cur.on ? '' : ' off');
+  $('strand').innerHTML = Array.from({ length: 14 }, (_, i) => { const c = cols[i % cols.length]; return `<b style="--c:${css(c.h, c.s)};opacity:${cur.on ? 0.35 + 0.65 * cur.bri / 100 : ''}"></b>`; }).join('');
+}
+function renderPower() { $('power').setAttribute('aria-pressed', cur.on); $('power').textContent = cur.on ? 'On' : 'Off'; }
+function renderPicker() {
+  $('hue').value = cur.h; $('sat').value = cur.s; $('bri').value = cur.bri;
+  $('hueO').textContent = cur.h; $('satO').textContent = cur.s; $('briO').textContent = cur.bri;
+  $('sat').style.setProperty('--track', `linear-gradient(90deg,#fff,${css(cur.h, 100)})`);
+  $('bri').style.setProperty('--track', `linear-gradient(90deg,#000,${css(cur.h, cur.s)})`);
+  $('swatch').style.background = css(cur.h, cur.s);
+  if (document.activeElement !== $('hex')) $('hex').value = '#' + Proto.hsvToRgb(cur.h, cur.s, 100).map(x => x.toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+function renderColors() {
+  $('colors').innerHTML = data.colors.length ? data.colors.map(c =>
+    `<div class="chip" role="button" tabindex="0" data-id="${c.id}" style="--c:${css(c.h, c.s)}"><div class="dot"></div><span>${esc(c.name)}</span>` +
+    (editColors ? `<button class="x" data-del="${c.id}" aria-label="Remove ${esc(c.name)}">&times;</button>` : `<button class="plus" data-add="${c.id}" aria-label="Add ${esc(c.name)} to palette">+</button>`) + `</div>`).join('')
+    : '<div class="empty">No saved colors yet. Pick one above and tap Save.</div>';
+  $('editColors').textContent = editColors ? 'Done' : 'Edit';
+  $('editColors').setAttribute('aria-pressed', editColors);
+}
+function renderTray() {
+  $('tray').innerHTML = tray.length ? tray.map((c, i) => `<button class="slot" data-i="${i}" style="--c:${css(c.h, c.s)}" aria-label="Remove color ${i + 1}"></button>`).join('') : '<span class="dim">Empty. Add colors, then tap one here to remove it.</span>';
+  $('speedRow').hidden = $('pattern').value === '0';
+  $('speedO').textContent = $('speed').value;
+}
+function renderPalettes() {
+  $('palettes').innerHTML = data.palettes.length ? data.palettes.map(p =>
+    `<div class="pal" role="button" tabindex="0" data-id="${p.id}"><span class="name">${esc(p.name)}</span><span class="dots">${p.colors.map(c => `<i style="--c:${css(c.h, c.s)}"></i>`).join('')}</span>` +
+    `<span class="meta">${esc(patName(p.mode))}${p.mode ? ', speed ' + p.speed : ''}` +
+    (editPals ? ` <button class="btn small" data-load="${p.id}" style="margin-left:8px">Load into builder</button>` : '') + `</span>` +
+    (editPals ? `<button class="x" data-del="${p.id}" aria-label="Remove ${esc(p.name)}">&times;</button>` : '') + `</div>`).join('')
+    : '<div class="empty">No saved palettes yet.</div>';
+  $('editPals').textContent = editPals ? 'Done' : 'Edit';
+  $('editPals').setAttribute('aria-pressed', editPals);
+}
+function renderAll() { renderStrand(); renderPower(); renderPicker(); }
+
+/* ---------- wiring ---------- */
+$('pattern').innerHTML = '<option value="0">Still (colors repeat along the string)</option>' + Object.keys(PATTERNS).map(k => `<option value="${k}">${PATTERNS[k]}</option>`).join('');
+$('connect').onclick = () => hasBt ? connect() : toast('Bluetooth is not available in this browser. Open this page in Bluefy.');
+$('power').onclick = () => { cur.on = !cur.on; renderPower(); renderStrand(); send(Proto.power(dialect(), cur.on), cur.on ? 'power on' : 'power off'); };
+$('hue').oninput = e => { cur.h = +e.target.value; applySolid(); };
+$('sat').oninput = e => { cur.s = +e.target.value; applySolid(); };
+$('bri').oninput = e => { cur.bri = +e.target.value; data.last.bri = cur.bri; save(); renderPicker(); renderStrand(); resend(); };
+$('qWarm').onclick = () => { cur.h = 17; cur.s = 100; applySolid(); };
+$('qWhite').onclick = () => { cur.s = 0; applySolid(); };
+$('hex').onchange = e => {
+  const m = e.target.value.trim().replace(/^#/, '').match(/^([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (!m) { toast('Use a hex color like #FFAA33.'); return; }
+  const h6 = m[1].length === 3 ? m[1].replace(/./g, '$&$&') : m[1];
+  const [h, s, v] = Proto.rgbToHsv(...[0, 2, 4].map(i => parseInt(h6.slice(i, i + 2), 16)));
+  cur.h = h; cur.s = s; if (v < 100) cur.bri = Math.max(1, v);
+  e.target.blur(); applySolid();
+};
+$('saveColor').onclick = () => {
+  const name = $('colorName').value.trim() || 'Color ' + (data.colors.length + 1);
+  data.colors.push({ id: uid(), name: name.slice(0, 24), h: cur.h, s: cur.s });
+  $('colorName').value = ''; save(); renderColors(); toast('Saved ' + name + '.');
+};
+$('editColors').onclick = () => { editColors = !editColors; renderColors(); };
+const key = fn => e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(e); } };
+function colorTap(e) {
+  const del = e.target.closest('[data-del]'), add = e.target.closest('[data-add]'), chip = e.target.closest('.chip');
+  if (del) {
+    const i = data.colors.findIndex(c => c.id === del.dataset.del), gone = data.colors.splice(i, 1)[0];
+    save(); renderColors();
+    toast('Removed ' + gone.name + '.', () => { data.colors.splice(i, 0, gone); save(); renderColors(); });
+  } else if (add) {
+    const c = data.colors.find(c => c.id === add.dataset.add);
+    if (tray.length >= 7) { toast('A palette holds up to 7 colors.'); return; }
+    tray.push({ h: c.h, s: c.s }); renderTray();
+  } else if (chip && !editColors) {
+    const c = data.colors.find(c => c.id === chip.dataset.id);
+    cur.h = c.h; cur.s = c.s; applySolid();
+  }
+}
+$('colors').onclick = colorTap; $('colors').onkeydown = key(colorTap);
+$('addCurrent').onclick = () => { if (tray.length >= 7) { toast('A palette holds up to 7 colors.'); return; } tray.push({ h: cur.h, s: cur.s }); renderTray(); };
+$('tray').onclick = e => { const s = e.target.closest('.slot'); if (s) { tray.splice(+s.dataset.i, 1); renderTray(); } };
+$('pattern').onchange = renderTray;
+$('speed').oninput = renderTray;
+const trayPalette = () => ({ colors: tray.slice(), mode: +$('pattern').value, speed: +$('speed').value });
+$('tryPal').onclick = () => applyPalette(trayPalette());
+$('savePal').onclick = () => {
+  if (!tray.length) { toast('Add at least one color first.'); return; }
+  const name = $('palName').value.trim() || 'Palette ' + (data.palettes.length + 1);
+  data.palettes.push({ id: uid(), name: name.slice(0, 28), ...trayPalette() });
+  $('palName').value = ''; tray = []; save(); renderPalettes(); renderTray(); toast('Saved ' + name + '.');
+};
+$('editPals').onclick = () => { editPals = !editPals; renderPalettes(); };
+function palTap(e) {
+  const del = e.target.closest('[data-del]'), load = e.target.closest('[data-load]'), row = e.target.closest('.pal');
+  if (del) {
+    const i = data.palettes.findIndex(p => p.id === del.dataset.del), gone = data.palettes.splice(i, 1)[0];
+    save(); renderPalettes();
+    toast('Removed ' + gone.name + '.', () => { data.palettes.splice(i, 0, gone); save(); renderPalettes(); });
+  } else if (load) {
+    const p = data.palettes.find(p => p.id === load.dataset.load);
+    tray = p.colors.map(c => ({ ...c })); $('pattern').value = String(p.mode); $('speed').value = p.speed; $('palName').value = p.name; renderTray();
+    toast('Loaded into the builder. Saving makes a new copy.');
+  } else if (row && !editPals) applyPalette(data.palettes.find(p => p.id === row.dataset.id));
+}
+$('palettes').onclick = palTap; $('palettes').onkeydown = key(palTap);
+
+$('dialect').value = data.settings.dialect;
+$('dialect').onchange = e => { data.settings.dialect = e.target.value; save(); };
+$('showAll').checked = !!data.settings.showAll;
+$('showAll').onchange = e => { data.settings.showAll = e.target.checked; device = null; save(); setPill('Not connected'); };
+$('askStatus').onclick = () => send(Proto.query(), 'status?');
+const copy = async (text, what) => { try { await navigator.clipboard.writeText(text); toast(what + ' copied.'); } catch (e) { toast('Copy was blocked. Select the text and copy it by hand.'); } };
+$('copyLog').onclick = () => copy(logLines.join('\n'), 'Log');
+const backupText = () => JSON.stringify({ colors: data.colors, palettes: data.palettes });
+$('mkBackup').onclick = () => { $('backup').value = backupText(); };
+$('copyBackup').onclick = () => { $('backup').value = backupText(); copy($('backup').value, 'Backup'); };
+$('restore').onclick = () => {
+  let d; try { d = JSON.parse($('backup').value); } catch (e) { toast('That text is not a Strand backup.'); return; }
+  if (!d || !Array.isArray(d.colors) || !Array.isArray(d.palettes)) { toast('That text is not a Strand backup.'); return; }
+  const before = JSON.stringify(data);
+  data = clean({ ...d, settings: data.settings, last: data.last }); save(); renderColors(); renderPalettes();
+  toast('Restored.', () => { data = clean(JSON.parse(before)); save(); renderColors(); renderPalettes(); });
+};
+
+$('noBt').hidden = hasBt;
+setPill('Not connected');
+renderAll(); renderColors(); renderTray(); renderPalettes();
+})();
+</script>
+</body>
+</html>
